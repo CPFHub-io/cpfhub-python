@@ -1,499 +1,162 @@
-# cpfhub: Python SDK for CPFHub.io
+# cpfhub: Python SDK for the CPFHub.io Brazilian CPF lookup API
 
-🇺🇸 **English** | [🇧🇷 Português](#português)
+🇺🇸 English · [🇧🇷 Português](#-português)
 
-**Official Python SDK for [CPFHub.io](https://cpfhub.io) — Brazilian CPF Lookup API**
+[![PyPI](https://img.shields.io/pypi/v/cpfhub)](https://pypi.org/project/cpfhub/)
+[![CI](https://github.com/cpfhub/cpfhub-python/actions/workflows/ci.yml/badge.svg)](https://github.com/cpfhub/cpfhub-python/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[![PyPI version](https://img.shields.io/pypi/v/cpfhub)](https://pypi.org/project/cpfhub/)
-[![Python](https://img.shields.io/pypi/pyversions/cpfhub)](https://pypi.org/project/cpfhub/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+Official Python client for [CPFHub.io](https://www.cpfhub.io):
 
----
+- **Simple lookup** (`GET /cpf/{cpf}`): name, gender and birth date for a Brazilian CPF. About 150 ms typical (not an SLA). 1 credit per CPF found; not found is free.
+- **Real-time Receita Federal check** (`POST /cpf/realtime`): situação cadastral (registration status), death year and official proof. About 1 s typical (not an SLA). 1.5 credits, only on success.
+- **Bulk** (`POST /cpf/bulk`, up to 10,000 CPFs per job) and **quota** (`GET /quota`, free).
 
-## What is CPFHub.io?
+**6,000+ companies · 30M+ CPFs · Free plan: 50 credits/month, no credit card**
 
-CPFHub.io is a REST API that returns name, gender, and date of birth from any Brazilian CPF number — in ~300ms, with 99.9% uptime, and full LGPD compliance.
-
-**10M+ CPFs queried · 1,300+ active companies · 99.9% uptime**
-
----
-
-## Installation
+## Install
 
 ```bash
 pip install cpfhub
 ```
 
----
+Python 3.9+. Sync and async clients, built on `httpx` (the only dependency).
 
-## Quick Start
+## Quick start
 
 ```python
+import os
 from cpfhub import CPFHub
 
-client = CPFHub(api_key="YOUR_API_KEY")
+client = CPFHub(api_key=os.environ["CPFHUB_API_KEY"])
 
-result = client.lookup("00000000000")
-
-print(result.name)       # "Fulano de Tal"
-print(result.gender)     # "M"
-print(result.birth_date) # "15/06/1990"
+person = client.lookup("123.456.789-09")
+print(person.name, person.gender, person.birth_date)   # Fulano de Tal M 15/06/1990
 ```
 
-Get your free API key at [app.cpfhub.io](https://app.cpfhub.io) — no credit card required.
-
----
-
-## curl Example
-
-```bash
-curl -X GET "https://api.cpfhub.io/cpf/12345678909" \
-  -H "x-api-key: YOUR_API_KEY"
-```
-
-**Response:**
-
-```json
-{
-  "success": true,
-  "data": {
-    "cpf": "12345678909",
-    "name": "Fulano de Tal",
-    "nameUpper": "FULANO DE TAL",
-    "gender": "M",
-    "birthDate": "15/06/1990",
-    "day": 15,
-    "month": 6,
-    "year": 1990
-  }
-}
-```
-
----
-
-## Async Support
+## Real-time check at Receita Federal
 
 ```python
-import asyncio
+result = client.lookup_realtime("12345678909", birth_date="15/06/1990")  # also "15061990", "1990-06-15" or a datetime.date
+
+print(result.situation)     # "REGULAR"
+print(result.death_year)    # None (None is NOT proof of life)
+print(result.control_code)  # "A1B2.C3D4.E5F6.7890" (optional)
+```
+
+| `situation` | Meaning |
+|---|---|
+| `REGULAR` | In good standing (the only status with no pending issues) |
+| `PENDENTE DE REGULARIZAÇÃO` | Missing tax return or registration update |
+| `SUSPENSA` | Incorrect or incomplete registration |
+| `CANCELADA` | Registration closed |
+| `NULA` | Annulled |
+| `TITULAR FALECIDO` | Death recorded |
+
+- `death_year` is always present: an `int` or `None`. `None` is **not** proof of life.
+- Proof fields (`emission_date`, `emission_time`, `control_code`, `validation_url`, `validation_html_url`) are optional. `validation_html_url` is a public link to personal data: keep it server-side.
+- Default timeout for this call is 60 s (`realtime_timeout`). The SDK **never retries automatically**. `422` (e.g. birth date mismatch), `429`, `502` and `503` are not billed, so you can retry those after a few seconds. After `APITimeoutError`, don't retry blindly: the POST is not idempotent and may already have been billed. Check `client.quota()` first.
+
+## Async
+
+```python
+import asyncio, os
 from cpfhub import AsyncCPFHub
 
 async def main():
-    client = AsyncCPFHub(api_key="YOUR_API_KEY")
-    result = await client.lookup("00000000000")
-    print(result.name)
+    async with AsyncCPFHub(api_key=os.environ["CPFHUB_API_KEY"]) as client:
+        person = await client.lookup("12345678909")
+        print(person.name)
 
 asyncio.run(main())
 ```
 
----
-
-## API Reference
-
-### `CPFHub(api_key, timeout=10, base_url=None)`
-
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `api_key` | `str` | Yes | — | Your CPFHub API key |
-| `timeout` | `int` | No | `10` | Request timeout in seconds |
-| `base_url` | `str` | No | `https://api.cpfhub.io` | API base URL |
-
-### `client.lookup(cpf: str) -> CPFResult`
-
-Looks up a CPF and returns the associated identity data.
-
-Accepts CPF with or without formatting (`000.000.000-00` or `00000000000`).
-
-#### `CPFResult` attributes
-
-| Attribute | Type | Description |
-|-----------|------|-------------|
-| `cpf` | `str` | CPF number (digits only) |
-| `name` | `str` | Full name — `"Fulano de Tal"` |
-| `name_upper` | `str` | Full name in uppercase |
-| `gender` | `str` | `"M"` or `"F"` |
-| `birth_date` | `str` | Date of birth — `"DD/MM/YYYY"` |
-| `day` | `int` | Birth day |
-| `month` | `int` | Birth month |
-| `year` | `int` | Birth year |
-
----
-
-## Error Handling
+## Bulk
 
 ```python
-from cpfhub import CPFHub, CPFHubError
+job = client.bulk_submit(["12345678909", "11144477735"], file_name="customers.csv")
+status = client.bulk_wait(job.job_id)          # polls GET /cpf/bulk/{jobId}
+for row in status.cpfs:
+    print(row.cpf, row.found, row.name)
+```
 
-client = CPFHub(api_key="YOUR_API_KEY")
+Bulk uses the simple lookup (1 credit per CPF found). Real-time has no batch: call it CPF by CPF (default limit 5/min).
+
+## Errors
+
+```python
+from cpfhub import CPFHubError, NotFoundError, RateLimitError
 
 try:
-    result = client.lookup("00000000000")
-    print(result.name)
+    person = client.lookup("12345678909")
+except NotFoundError:
+    print("CPF not found (not billed)")
+except RateLimitError as e:
+    print(f"Wait {e.retry_after}s")
 except CPFHubError as e:
-    print(f"Error {e.status_code}: {e.message}")
-    # 400 — Invalid CPF format
-    # 401 — Invalid or missing API key
-    # 404 — CPF not found
-    # 429 — Rate limit exceeded
-    # 500 — Server error
-    # 503 — Service temporarily unavailable
+    print(e.status, e.message)   # messages come in Portuguese; branch on status
 ```
 
----
+| Status | Exception | Meaning | Billed? |
+|---|---|---|---|
+| 400 | `BadRequestError` | Invalid CPF or birth date | No |
+| 401 | `AuthenticationError` | Missing or invalid API key | No |
+| 403 | `ForbiddenError` | Out of credits (plan without overage, e.g. Free) or account inactive | No |
+| 404 | `NotFoundError` | CPF not found | No |
+| 422 | `UnprocessableEntityError` | Wrong check digit; on real time, Receita refused (e.g. birth date mismatch) | No |
+| 429 | `RateLimitError` | Rate limit (default 30/min simple, 5/min real time); wait `retry_after` seconds | No |
+| 5xx | `ServerError` | Temporary failure | No |
+| — | `APITimeoutError` / `APIConnectionError` | Timeout / network error (`status` 0) | Real time: maybe |
 
-## Examples
+Invalid input (a CPF without 11 digits, an unknown date format, an empty or oversized batch) raises `ValueError` before any request.
 
-Check the `examples/` directory for sample usage:
-
-- [simple_lookup.py](examples/simple_lookup.py)
-- [real_world_onboarding.py](examples/real_world_onboarding.py)
-
-### requests (sync)
+## Quota
 
 ```python
-from cpfhub import CPFHub
-
-client = CPFHub(api_key="YOUR_API_KEY", timeout=5)
-result = client.lookup("00000000000")
-print(result.name)
+q = client.quota()
+print(q.plan, q.remaining_credits)
 ```
 
-### httpx (async)
+## Upgrading from 1.x
 
-```python
-import asyncio
-from cpfhub import AsyncCPFHub
+- Methods now return objects (`person.name`, `person.birth_date`). `person["birthDate"]` and the 1.x style `result["data"]["name"]` still work.
+- `get_quota()` is now `quota()` (alias kept) and calls `GET /quota`.
+- HTTP errors raise `CPFHubError` subclasses instead of `httpx.HTTPStatusError`.
+- `requests` is no longer a dependency. Python 3.9+.
 
-async def verify_cpf(cpf: str):
-    client = AsyncCPFHub(api_key="YOUR_API_KEY")
-    return await client.lookup(cpf)
+## Pricing
 
-result = asyncio.run(verify_cpf("00000000000"))
-print(result.name)
-```
-
-### FastAPI
-
-```python
-from fastapi import FastAPI
-from cpfhub import AsyncCPFHub
-
-app = FastAPI()
-client = AsyncCPFHub(api_key="YOUR_API_KEY")
-
-@app.get("/cpf/{cpf}")
-async def get_person_by_cpf(cpf: str):
-    result = await client.lookup(cpf)
-    return {"name": result.name, "gender": result.gender}
-```
-
-### Django
-
-```python
-# views.py
-from django.http import JsonResponse
-from cpfhub import CPFHub
-
-client = CPFHub(api_key="YOUR_API_KEY")
-
-def get_person_by_cpf(request, cpf):
-    result = client.lookup(cpf)
-    return JsonResponse({"name": result.name, "gender": result.gender})
-```
-
----
-
-## Rate Limits
-
-| Plan | Limit |
-|---|---|
-| Free | 1 request every 2 seconds · 50 requests/month |
-| Pro | 1 request per second · 1,000 requests/month |
-| Corporate | Custom |
-
-The SDK automatically retries on `429` with exponential backoff (up to 3 attempts).
-
----
-
-## Plans & Pricing
-
-| Plan | Price | Included | Extra |
-|------|-------|----------|-------|
-| **Free** | R$ 0/month | 50 lookups | — |
-| **Pro** | R$ 149/month | 1,000 lookups | R$ 0,15/lookup |
-| **Corporate** | Custom | Custom | Custom |
-
-[View full pricing at cpfhub.io →](https://cpfhub.io#pricing)
-
----
-
-## Requirements
-
-- Python 3.8+
-- `requests` (sync) or `httpx` (async) — installed automatically
-
----
+Free: 50 credits/month, no card (SLA 95%). Pro: monthly credit tiers, e.g. R$ 149/month for 1,000 credits (SLA 99%). Corporate: custom (SLA 99.9%). Simple lookup = 1 credit, real time = 1.5 credits. [cpfhub.io/precos](https://www.cpfhub.io/precos)
 
 ## Links
 
-- [Documentation](https://cpfhub.io/documentacao)
-- [Dashboard](https://app.cpfhub.io)
-- [Status Page](https://app.cpfhub.io/status)
-- [Pricing](https://cpfhub.io#pricing)
-- [LGPD Compliance](https://cpfhub.io/lgpd)
-- [OpenAPI Specification](https://github.com/cpfhub/cpfhub-openapi/blob/main/openapi.yaml)
-- [MCP Server (AI Agents)](https://github.com/cpfhub/cpfhub-mcp)
+[Free API key](https://app.cpfhub.io) · [Docs](https://www.cpfhub.io/documentacao) · [Real-time docs](https://www.cpfhub.io/documentacao/referencia/cpf-tempo-real) · [OpenAPI](https://www.cpfhub.io/openapi.yaml) · [MCP server for AI agents](https://github.com/cpfhub/cpfhub-mcp) · [Status](https://app.cpfhub.io/status) · [Changelog](CHANGELOG.md) · suporte@cpfhub.io
 
----
+CPFHub does not offer CNPJ, address, mother's name, reverse (name → CPF) lookup or biometrics.
 
 ## License
 
-MIT © [CPFHub.io](https://cpfhub.io)
+MIT
 
 ---
 
-# Português
+## 🇧🇷 Português
 
-[🇺🇸 English](#cpfhub-python-sdk-for-cpfhubio) | 🇧🇷 **Português**
-
-**SDK Python oficial para [CPFHub.io](https://cpfhub.io) — API de Consulta de CPF Brasileiro**
-
----
-
-## O que é o CPFHub.io?
-
-O CPFHub.io é uma API REST que retorna nome, gênero e data de nascimento de qualquer CPF brasileiro — em ~300ms, com 99,9% de uptime e total conformidade com a LGPD.
-
-**10M+ CPFs consultados · 1.300+ empresas ativas · 99,9% uptime**
-
----
-
-## Instalação
-
-```bash
-pip install cpfhub
-```
-
----
-
-## Início Rápido
+SDK oficial em Python da [CPFHub.io](https://www.cpfhub.io).
 
 ```python
 from cpfhub import CPFHub
+client = CPFHub(api_key="SUA_API_KEY")
 
-client = CPFHub(api_key="SUA_CHAVE_DE_API")
+pessoa = client.lookup("123.456.789-09")              # Consulta Simples
+print(pessoa.name, pessoa.birth_date)
 
-result = client.lookup("00000000000")
-
-print(result.name)       # "Fulano de Tal"
-print(result.gender)     # "M"
-print(result.birth_date) # "15/06/1990"
+r = client.lookup_realtime("12345678909", birth_date="15/06/1990")  # Tempo Real na Receita
+print(r.situation, r.death_year)  # death_year None não prova que a pessoa está viva
 ```
 
-Obtenha sua chave de API gratuita em [app.cpfhub.io](https://app.cpfhub.io) — sem cartão de crédito.
+- **Consulta Simples:** cerca de 150 ms (tempo típico, não é SLA), 1 crédito por CPF encontrado.
+- **Consulta em Tempo Real:** cerca de 1 segundo (tempo típico, não é SLA), 1,5 crédito só na resposta 200. Data de nascimento divergente (422) não é cobrada.
+- O SDK não repete chamadas sozinho. Depois de um timeout na consulta em tempo real, confira o saldo antes de tentar de novo.
 
----
-
-## Exemplo curl
-
-```bash
-curl -X GET "https://api.cpfhub.io/cpf/12345678909" \
-  -H "x-api-key: SUA_CHAVE_DE_API"
-```
-
-**Resposta:**
-
-```json
-{
-  "success": true,
-  "data": {
-    "cpf": "12345678909",
-    "name": "Fulano de Tal",
-    "nameUpper": "FULANO DE TAL",
-    "gender": "M",
-    "birthDate": "15/06/1990",
-    "day": 15,
-    "month": 6,
-    "year": 1990
-  }
-}
-```
-
----
-
-## Suporte a Async
-
-```python
-import asyncio
-from cpfhub import AsyncCPFHub
-
-async def main():
-    client = AsyncCPFHub(api_key="SUA_CHAVE_DE_API")
-    result = await client.lookup("00000000000")
-    print(result.name)
-
-asyncio.run(main())
-```
-
----
-
-## Referência da API
-
-### `CPFHub(api_key, timeout=10, base_url=None)`
-
-| Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
-|-----------|------|-------------|--------|-----------|
-| `api_key` | `str` | Sim | — | Sua chave de API do CPFHub |
-| `timeout` | `int` | Não | `10` | Timeout da requisição em segundos |
-| `base_url` | `str` | Não | `https://api.cpfhub.io` | URL base da API |
-
-### `client.lookup(cpf: str) -> CPFResult`
-
-Consulta um CPF e retorna os dados de identidade associados.
-
-Aceita CPF com ou sem formatação (`000.000.000-00` ou `00000000000`).
-
-#### Atributos de `CPFResult`
-
-| Atributo | Tipo | Descrição |
-|----------|------|-----------|
-| `cpf` | `str` | CPF (apenas dígitos) |
-| `name` | `str` | Nome completo — `"Fulano de Tal"` |
-| `name_upper` | `str` | Nome completo em maiúsculas |
-| `gender` | `str` | `"M"` ou `"F"` |
-| `birth_date` | `str` | Data de nascimento — `"DD/MM/YYYY"` |
-| `day` | `int` | Dia de nascimento |
-| `month` | `int` | Mês de nascimento |
-| `year` | `int` | Ano de nascimento |
-
----
-
-## Tratamento de Erros
-
-```python
-from cpfhub import CPFHub, CPFHubError
-
-client = CPFHub(api_key="SUA_CHAVE_DE_API")
-
-try:
-    result = client.lookup("00000000000")
-    print(result.name)
-except CPFHubError as e:
-    print(f"Erro {e.status_code}: {e.message}")
-    # 400 — Formato de CPF inválido
-    # 401 — Chave de API inválida ou ausente
-    # 404 — CPF não encontrado
-    # 429 — Limite de requisições excedido
-    # 500 — Erro no servidor
-    # 503 — Serviço temporariamente indisponível
-```
-
----
-
-## Exemplos
-
-Veja o diretório `examples/` para exemplos de uso:
-
-- [simple_lookup.py](examples/simple_lookup.py)
-- [real_world_onboarding.py](examples/real_world_onboarding.py)
-
-### requests (síncrono)
-
-```python
-from cpfhub import CPFHub
-
-client = CPFHub(api_key="SUA_CHAVE_DE_API", timeout=5)
-result = client.lookup("00000000000")
-print(result.name)
-```
-
-### httpx (assíncrono)
-
-```python
-import asyncio
-from cpfhub import AsyncCPFHub
-
-async def verify_cpf(cpf: str):
-    client = AsyncCPFHub(api_key="SUA_CHAVE_DE_API")
-    return await client.lookup(cpf)
-
-result = asyncio.run(verify_cpf("00000000000"))
-print(result.name)
-```
-
-### FastAPI
-
-```python
-from fastapi import FastAPI
-from cpfhub import AsyncCPFHub
-
-app = FastAPI()
-client = AsyncCPFHub(api_key="SUA_CHAVE_DE_API")
-
-@app.get("/cpf/{cpf}")
-async def get_person_by_cpf(cpf: str):
-    result = await client.lookup(cpf)
-    return {"name": result.name, "gender": result.gender}
-```
-
-### Django
-
-```python
-# views.py
-from django.http import JsonResponse
-from cpfhub import CPFHub
-
-client = CPFHub(api_key="SUA_CHAVE_DE_API")
-
-def get_person_by_cpf(request, cpf):
-    result = client.lookup(cpf)
-    return JsonResponse({"name": result.name, "gender": result.gender})
-```
-
----
-
-## Limites de Requisição
-
-| Plano | Limite |
-|---|---|
-| Gratuito | 1 requisição a cada 2 segundos · 50 requisições/mês |
-| Pro | 1 requisição por segundo · 1.000 requisições/mês |
-| Corporativo | Personalizado |
-
-O SDK faz retry automático no erro `429` com backoff exponencial (até 3 tentativas).
-
----
-
-## Planos e Preços
-
-| Plano | Preço | Incluído | Extra |
-|-------|-------|----------|-------|
-| **Gratuito** | R$ 0/mês | 50 consultas | — |
-| **Pro** | R$ 149/mês | 1.000 consultas | R$ 0,15/consulta |
-| **Corporativo** | Personalizado | Personalizado | Personalizado |
-
-[Ver preços completos em cpfhub.io →](https://cpfhub.io#pricing)
-
----
-
-## Requisitos
-
-- Python 3.8+
-- `requests` (síncrono) ou `httpx` (assíncrono) — instalados automaticamente
-
----
-
-## Links
-
-- [Documentação](https://cpfhub.io/documentacao)
-- [Dashboard](https://app.cpfhub.io)
-- [Página de Status](https://app.cpfhub.io/status)
-- [Preços](https://cpfhub.io#pricing)
-- [Conformidade LGPD](https://cpfhub.io/lgpd)
-- [Especificação OpenAPI](https://github.com/cpfhub/cpfhub-openapi/blob/main/openapi.yaml)
-- [Servidor MCP (Agentes de IA)](https://github.com/cpfhub/cpfhub-mcp)
-
----
-
-## Licença
-
-MIT © [CPFHub.io](https://cpfhub.io)
+Plano grátis com 50 créditos por mês, sem cartão: [app.cpfhub.io](https://app.cpfhub.io).
