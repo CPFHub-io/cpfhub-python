@@ -1,47 +1,40 @@
+"""Sign-up check with a real-time Receita Federal lookup (FastAPI).
+
+pip install cpfhub fastapi uvicorn
+CPFHUB_API_KEY=your_key uvicorn examples.real_world_onboarding:app --reload
+"""
+
 import os
-from datetime import datetime
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from cpfhub import CPFHub, CPFHubError
+
+from cpfhub import AsyncCPFHub, APITimeoutError, CPFHubError, UnprocessableEntityError
 
 app = FastAPI()
+cpfhub = AsyncCPFHub(api_key=os.environ["CPFHUB_API_KEY"])
 
-# Initialize CPFHub client
-api_key = os.environ.get("CPFHUB_API_KEY")
-cpfhub_client = CPFHub(api_key=api_key)
 
 class OnboardingRequest(BaseModel):
     cpf: str
+    birth_date: str  # DD/MM/AAAA
+
 
 @app.post("/api/onboarding/verify")
-async def verify_identity(request: OnboardingRequest):
+async def verify(req: OnboardingRequest):
     try:
-        # 1. Lookup identity data using CPFHub
-        result = cpfhub_client.lookup(request.cpf)
-        identity_data = result.data
-
-        # 2. Perform business logic (e.g., check age)
-        current_year = datetime.now().year
-        is_adult = identity_data.year <= current_year - 18
-
-        if not is_adult:
-            raise HTTPException(status_code=403, detail="User must be 18 or older")
-
-        # 3. Return successful verification
-        return {
-            "success": True,
-            "message": "Identity verified successfully",
-            "user": {
-                "name": identity_data.name,
-                "gender": identity_data.gender,
-                "birthDate": identity_data.birthDate
-            }
-        }
-
+        # 1.5 credits, only on success; about 1 s typical.
+        r = await cpfhub.lookup_realtime(req.cpf, req.birth_date)
+    except UnprocessableEntityError:
+        # Birth date does not match Receita Federal records (not billed).
+        raise HTTPException(status_code=422, detail="birth_date_mismatch")
+    except APITimeoutError:
+        # May have completed and been billed: do not retry automatically.
+        raise HTTPException(status_code=504, detail="verification_timeout")
     except CPFHubError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=502, detail=f"verification_failed ({e.status})")
 
-# To run this example:
-# uvicorn examples.real_world_onboarding:app --reload
+    # Decide on situation. death_year None is NOT proof of life.
+    if r.situation != "REGULAR":
+        return {"approved": False, "situation": r.situation}
+    return {"approved": True, "name": r.name, "situation": r.situation, "control_code": r.control_code}

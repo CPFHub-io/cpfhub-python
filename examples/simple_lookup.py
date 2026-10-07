@@ -1,14 +1,19 @@
-import os
-from cpfhub import CPFHub
+"""Usage: CPFHUB_API_KEY=your_key python examples/simple_lookup.py 12345678909"""
 
-# Ensure CPFHUB_API_KEY is set in your environment
-api_key = os.environ.get("CPFHUB_API_KEY")
-client = CPFHub(api_key=api_key)
+import os
+import sys
+
+from cpfhub import CPFHub, CPFHubError, NotFoundError
+
+client = CPFHub(api_key=os.environ["CPFHUB_API_KEY"])
+cpf = sys.argv[1] if len(sys.argv) > 1 else "12345678909"
 
 try:
-    result = client.lookup("12345678900")
-    print(f"Name: {result.data.name}")
-    print(f"Gender: {result.data.gender}")
-    print(f"Birth Date: {result.data.birthDate}")
-except Exception as e:
-    print(f"Error: {e}")
+    person = client.lookup(cpf)  # 1 credit if found
+    print(f"Name: {person.name}")
+    print(f"Gender: {person.gender}")
+    print(f"Birth date: {person.birth_date}")
+except NotFoundError:
+    print("CPF not found (not billed)")
+except CPFHubError as e:
+    print(f"Error {e.status}: {e.message}")
