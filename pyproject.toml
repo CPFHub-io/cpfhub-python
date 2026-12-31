@@ -60,6 +60,6 @@ test = ["pytest>=7"]
 [project.urls]
 Homepage = "https://www.cpfhub.io"
 Documentation = "https://www.cpfhub.io/documentacao"
-Repository = "https://github.com/cpfhub/cpfhub-python"
-Issues = "https://github.com/cpfhub/cpfhub-python/issues"
-Changelog = "https://github.com/cpfhub/cpfhub-python/blob/main/CHANGELOG.md"
+Repository = "https://github.com/CPFHub-io/cpfhub-python"
+Issues = "https://github.com/CPFHub-io/cpfhub-python/issues"
+Changelog = "https://github.com/CPFHub-io/cpfhub-python/blob/main/CHANGELOG.md"

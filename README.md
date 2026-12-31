@@ -3,22 +3,24 @@
 🇺🇸 English · [🇧🇷 Português](#-português)
 
 [![PyPI](https://img.shields.io/pypi/v/cpfhub)](https://pypi.org/project/cpfhub/)
-[![CI](https://github.com/cpfhub/cpfhub-python/actions/workflows/ci.yml/badge.svg)](https://github.com/cpfhub/cpfhub-python/actions)
+[![CI](https://github.com/CPFHub-io/cpfhub-python/actions/workflows/ci.yml/badge.svg)](https://github.com/CPFHub-io/cpfhub-python/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Official Python client for [CPFHub.io](https://www.cpfhub.io):
 
-- **Simple lookup** (`GET /cpf/{cpf}`): name, gender and birth date for a Brazilian CPF. About 150 ms typical (not an SLA). 1 credit per CPF found; not found is free.
-- **Real-time Receita Federal check** (`POST /cpf/realtime`): situação cadastral (registration status), death year and official proof. About 1 s typical (not an SLA). 1.5 credits, only on success.
+- **Simple lookup** (`GET /cpf/{cpf}`): name, gender and birth date for a Brazilian CPF. 1 credit per CPF found; not found is free.
+- **Real-time Receita Federal check** (`POST /cpf/realtime`): situação cadastral (registration status), death year and official proof. 1.5 credits, only on success.
 - **Bulk** (`POST /cpf/bulk`, up to 10,000 CPFs per job) and **quota** (`GET /quota`, free).
 
-**6,000+ companies · 30M+ CPFs · Free plan: 50 credits/month, no credit card**
+**10,000+ companies · 50M+ validations · Free plan: 50 credits/month, no credit card**
 
 ## Install
 
 ```bash
 pip install cpfhub
 ```
+
+> **Version 2.0.0, documented here, is not on PyPI yet.** In the published 1.0.0, only the CPF lookup works, and it returns a dict. Until the release, [call the API over HTTP](https://www.cpfhub.io/en/documentation/getting-started).
 
 Python 3.9+. Sync and async clients, built on `httpx` (the only dependency).
 
@@ -80,7 +82,7 @@ for row in status.cpfs:
     print(row.cpf, row.found, row.name)
 ```
 
-Bulk uses the simple lookup (1 credit per CPF found). Real-time has no batch: call it CPF by CPF (default limit 5/min).
+Bulk uses the simple lookup (1 credit per CPF found). This SDK has no method for the real-time batch yet: call `POST /cpf/bulk/realtime` over HTTP.
 
 ## Errors
 
@@ -130,9 +132,9 @@ Free: 50 credits/month, no card (SLA 95%). Pro: monthly credit tiers, e.g. R$ 14
 
 ## Links
 
-[Free API key](https://app.cpfhub.io) · [Docs](https://www.cpfhub.io/documentacao) · [Real-time docs](https://www.cpfhub.io/documentacao/referencia/cpf-tempo-real) · [OpenAPI](https://www.cpfhub.io/openapi.yaml) · [MCP server for AI agents](https://github.com/cpfhub/cpfhub-mcp) · [Status](https://app.cpfhub.io/status) · [Changelog](CHANGELOG.md) · suporte@cpfhub.io
+[Free API key](https://app.cpfhub.io) · [Docs](https://www.cpfhub.io/documentacao) · [Real-time docs](https://www.cpfhub.io/documentacao/referencia/cpf-tempo-real) · [OpenAPI](https://www.cpfhub.io/openapi.yaml) · [MCP server for AI agents](https://github.com/CPFHub-io/cpfhub-mcp) · [Status](https://app.cpfhub.io/status) · [Changelog](CHANGELOG.md) · suporte@cpfhub.io
 
-CPFHub does not offer CNPJ, address, mother's name, reverse (name → CPF) lookup or biometrics.
+This package covers CPF only. For CNPJ lookup and identity verification, use the [REST API](https://www.cpfhub.io/en/documentation/getting-started) with the same key.
 
 ## License
 
@@ -155,8 +157,8 @@ r = client.lookup_realtime("12345678909", birth_date="15/06/1990")  # Tempo Real
 print(r.situation, r.death_year)  # death_year None não prova que a pessoa está viva
 ```
 
-- **Consulta Simples:** cerca de 150 ms (tempo típico, não é SLA), 1 crédito por CPF encontrado.
-- **Consulta em Tempo Real:** cerca de 1 segundo (tempo típico, não é SLA), 1,5 crédito só na resposta 200. Data de nascimento divergente (422) não é cobrada.
+- **Consulta Simples:** 1 crédito por CPF encontrado.
+- **Consulta em Tempo Real:** 1,5 crédito só na resposta 200. Data de nascimento divergente (422) não é cobrada.
 - O SDK não repete chamadas sozinho. Depois de um timeout na consulta em tempo real, confira o saldo antes de tentar de novo.
 
 Plano grátis com 50 créditos por mês, sem cartão: [app.cpfhub.io](https://app.cpfhub.io).
