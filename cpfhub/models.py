@@ -45,7 +45,7 @@ class Person(_Model):
     name: str
     name_upper: Optional[str]
     gender: Optional[str]
-    birth_date: str
+    birth_date: Optional[str]
     day: Optional[int]
     month: Optional[int]
     year: Optional[int]
@@ -58,7 +58,7 @@ class Person(_Model):
             name=d.get("name", ""),
             name_upper=d.get("nameUpper"),
             gender=d.get("gender"),
-            birth_date=d.get("birthDate", ""),
+            birth_date=d.get("birthDate"),
             day=d.get("day"),
             month=d.get("month"),
             year=d.get("year"),

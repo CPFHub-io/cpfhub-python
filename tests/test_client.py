@@ -248,3 +248,39 @@ def test_async_client():
         assert rec.requests[1].method == "POST"
 
     asyncio.run(run())
+
+
+def test_cpf_stays_out_of_httpx_log(caplog):
+    client, _ = make(ok(PERSON))
+    with caplog.at_level("INFO", logger="httpx"):
+        client.lookup("12345678909")
+        httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))).get("https://example.com/")
+    assert "12345678909" not in caplog.text
+    assert "example.com" in caplog.text  # other clients keep logging
+
+
+def test_async_cpf_stays_out_of_httpx_log(caplog):
+    async def run():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: ok(PERSON)))
+        await AsyncCPFHub("test-key", http_client=http).lookup("12345678909")
+
+    with caplog.at_level("INFO", logger="httpx"):
+        asyncio.run(run())
+    assert "12345678909" not in caplog.text
+
+
+def test_network_error_does_not_expose_cpf():
+    client, _ = make(httpx.ConnectError("failed https://api.cpfhub.io/cpf/12345678909"))
+    with pytest.raises(APIConnectionError) as info:
+        client.lookup("12345678909")
+    assert "12345678909" not in str(info.value)
+    assert info.value.__suppress_context__
+
+
+def test_redirect_is_an_error_and_is_not_followed():
+    rec = Recorder(httpx.Response(302, headers={"location": "https://example.com/"}))
+    http = httpx.Client(transport=httpx.MockTransport(rec), follow_redirects=True)
+    with pytest.raises(CPFHubError) as info:
+        CPFHub("test-key", http_client=http).lookup("12345678909")
+    assert info.value.status == 302
+    assert len(rec.requests) == 1
