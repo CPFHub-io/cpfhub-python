@@ -57,7 +57,7 @@ print(result.control_code)  # "A1B2.C3D4.E5F6.7890" (optional)
 
 - `death_year` is always present: an `int` or `None`. `None` is **not** proof of life.
 - Proof fields (`emission_date`, `emission_time`, `control_code`, `validation_url`, `validation_html_url`) are optional. `validation_html_url` is a public link to personal data: keep it server-side.
-- Default timeout for this call is 60 s (`realtime_timeout`). The SDK **never retries automatically**. `422` (e.g. birth date mismatch), `429`, `502` and `503` are not billed, so you can retry those after a few seconds. After `APITimeoutError`, don't retry blindly: the POST is not idempotent and may already have been billed. Check `client.quota()` first.
+- Default timeout for this call is 60 s (`realtime_timeout`). The SDK **never retries automatically**. `422` (e.g. birth date mismatch), `429`, `502` and `503` are not billed. Never retry a `422` with the same data. For `429`, `502` and `503`, wait the `Retry-After` seconds, or 2, 4 and 8 seconds, and stop after 3 attempts. After `APITimeoutError`, don't retry blindly: the POST is not idempotent and may already have been billed. Check `client.quota()` first.
 
 ## Async
 
@@ -106,9 +106,9 @@ except CPFHubError as e:
 | 403 | `ForbiddenError` | Out of credits (plan without overage, e.g. Free) or account inactive | No |
 | 404 | `NotFoundError` | CPF not found | No |
 | 422 | `UnprocessableEntityError` | Wrong check digit; on real time, Receita refused (e.g. birth date mismatch) | No |
-| 429 | `RateLimitError` | Rate limit (default 30/min simple, 5/min real time); wait `retry_after` seconds | No |
-| 5xx | `ServerError` | Temporary failure | No |
-| — | `APITimeoutError` / `APIConnectionError` | Timeout / network error (`status` 0) | Real time: maybe |
+| 429 | `RateLimitError` | Rate limit: by default 30/min for simple CPF and CNPJ lookups combined, and 5/min for real time. Also too many pending batches, or the same CPF looked up over and over. Wait `retry_after` seconds; if it is over 60 seconds, stop and look for a loop | No |
+| 5xx | `ServerError` | Temporary failure | 502 and 503: no. 500 on a POST: maybe, check the quota |
+| — | `APITimeoutError` / `APIConnectionError` | Timeout / network error (`status` 0) | Maybe: check the quota, or whether the batch exists, before trying again |
 
 Invalid input (a CPF without 11 digits, an unknown date format, an empty or oversized batch) raises `ValueError` before any request.
 
@@ -128,7 +128,7 @@ print(q.plan, q.remaining_credits)
 
 ## Pricing
 
-Free: 50 credits/month, no card (SLA 95%). Pro: monthly credit tiers, e.g. R$ 149/month for 1,000 credits (SLA 99%). Corporate: custom (SLA 99.9%). Simple lookup = 1 credit, real time = 1.5 credits. [cpfhub.io/precos](https://www.cpfhub.io/precos)
+Free: 50 credits/month, no card (SLA 95%). Pro: monthly credit tiers, e.g. R$ 149/month for 1,000 credits (SLA 99%). Enterprise: custom (SLA 99.9%). Simple lookup = 1 credit, real time = 1.5 credits. [cpfhub.io/precos](https://www.cpfhub.io/precos)
 
 ## Links
 
@@ -159,6 +159,6 @@ print(r.situation, r.death_year)  # death_year None não prova que a pessoa est�
 
 - **Consulta Simples:** 1 crédito por CPF encontrado.
 - **Consulta em Tempo Real:** 1,5 crédito só na resposta 200. Data de nascimento divergente (422) não é cobrada.
-- O SDK não repete chamadas sozinho. Depois de um timeout na consulta em tempo real, confira o saldo antes de tentar de novo.
+- O SDK não repete chamadas sozinho. Depois de um timeout, confira o saldo antes de tentar de novo: a consulta pode ter sido cobrada.
 
 Plano grátis com 50 créditos por mês, sem cartão: [app.cpfhub.io](https://app.cpfhub.io).
