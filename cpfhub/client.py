@@ -3,9 +3,11 @@
 import asyncio
 import datetime as _dt
 import email.utils
+import logging
 import math
 import re
 import time
+from contextvars import ContextVar
 from typing import Any, Dict, Iterable, Optional, Union
 
 import httpx
@@ -29,11 +31,23 @@ __all__ = [
 DEFAULT_BASE_URL = "https://api.cpfhub.io"
 #: Seconds. Simple lookup, bulk and quota.
 DEFAULT_TIMEOUT = 30.0
-#: Seconds. Real-time lookup at Receita Federal (about 1 s typical, but it depends on Receita).
+#: Seconds. Real-time lookup at Receita Federal (it depends on Receita).
 DEFAULT_REALTIME_TIMEOUT = 60.0
 MAX_BULK_CPFS = 10_000
 
 BirthDate = Union[str, _dt.date]
+
+_in_request: ContextVar[bool] = ContextVar("cpfhub_in_request", default=False)
+
+
+class _HttpxLogFilter(logging.Filter):
+    """httpx logs the full URL at INFO, and the URL has the CPF. Drops only the records of this SDK."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _in_request.get()
+
+
+logging.getLogger("httpx").addFilter(_HttpxLogFilter())
 
 
 def normalize_cpf(cpf: Union[str, int]) -> str:
@@ -90,7 +104,7 @@ def _parse(response: httpx.Response) -> Any:
         body = response.json() if response.content else None
     except ValueError:
         body = response.text
-    if response.status_code >= 400:
+    if not response.is_success:
         raise error_for_status(response.status_code, body, _retry_after(response.headers.get("retry-after")))
     if isinstance(body, dict) and "data" in body:
         return body["data"]
@@ -111,7 +125,7 @@ def _bulk_body(cpfs: Iterable[str], file_name: Optional[str], fmt: Optional[str]
     return body
 
 
-def _timeout_error(realtime: bool, timeout: float, exc: Exception) -> APITimeoutError:
+def _timeout_error(realtime: bool, timeout: float) -> APITimeoutError:
     if realtime:
         msg = (
             f"Real-time lookup timed out after {timeout:g}s. It may have completed and been billed: "
@@ -120,7 +134,6 @@ def _timeout_error(realtime: bool, timeout: float, exc: Exception) -> APITimeout
     else:
         msg = f"Request timed out after {timeout:g}s"
     err = APITimeoutError(msg)
-    err.__cause__ = exc
     return err
 
 
@@ -166,20 +179,23 @@ class CPFHub(_Base):
         self._owns_client = http_client is None
 
     def _request(self, method: str, path: str, *, json: Any = None, timeout: float, realtime: bool = False) -> Any:
+        token = _in_request.set(True)
         try:
             response = self._client.request(
-                method, self.base_url + path, json=json, headers=self._headers, timeout=timeout
+                method, self.base_url + path, json=json, headers=self._headers, timeout=timeout, follow_redirects=False
             )
-        except httpx.TimeoutException as exc:
-            raise _timeout_error(realtime, timeout, exc) from exc
-        except httpx.TransportError as exc:
-            raise APIConnectionError(f"Could not reach CPFHub API: {exc}") from exc
+        except httpx.TimeoutException:
+            raise _timeout_error(realtime, timeout) from None
+        except httpx.TransportError:
+            raise APIConnectionError("Could not reach the CPFHub.io API") from None
+        finally:
+            _in_request.reset(token)
         return _parse(response)
 
     def lookup(self, cpf: Union[str, int], *, timeout: Optional[float] = None) -> Person:
         """Consulta Simples (GET /cpf/{cpf}): name, gender and birth date.
 
-        About 150 ms typical (not an SLA). 1 credit when found; NotFoundError (404) is free.
+        1 credit when found; NotFoundError (404) is free.
         """
         data = self._request("GET", f"/cpf/{normalize_cpf(cpf)}", timeout=timeout or self.timeout)
         return Person.from_dict(data)
@@ -189,7 +205,7 @@ class CPFHub(_Base):
     ) -> RealtimeResult:
         """Consulta em Tempo Real at Receita Federal (POST /cpf/realtime).
 
-        About 1 s typical (not an SLA); default timeout 60 s. 1.5 credits, only on HTTP 200.
+        Default timeout 60 s. 1.5 credits, only on HTTP 200.
         Never retried automatically: the POST is not idempotent.
         """
         body = {"cpf": normalize_cpf(cpf), "birthDate": normalize_birth_date(birth_date)}
@@ -263,14 +279,17 @@ class AsyncCPFHub(_Base):
     async def _request(
         self, method: str, path: str, *, json: Any = None, timeout: float, realtime: bool = False
     ) -> Any:
+        token = _in_request.set(True)
         try:
             response = await self._client.request(
-                method, self.base_url + path, json=json, headers=self._headers, timeout=timeout
+                method, self.base_url + path, json=json, headers=self._headers, timeout=timeout, follow_redirects=False
             )
-        except httpx.TimeoutException as exc:
-            raise _timeout_error(realtime, timeout, exc) from exc
-        except httpx.TransportError as exc:
-            raise APIConnectionError(f"Could not reach CPFHub API: {exc}") from exc
+        except httpx.TimeoutException:
+            raise _timeout_error(realtime, timeout) from None
+        except httpx.TransportError:
+            raise APIConnectionError("Could not reach the CPFHub.io API") from None
+        finally:
+            _in_request.reset(token)
         return _parse(response)
 
     async def lookup(self, cpf: Union[str, int], *, timeout: Optional[float] = None) -> Person:
