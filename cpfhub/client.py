@@ -238,7 +238,7 @@ class CPFHub(_Base):
             raise ValueError("job_id is required")
         return BulkStatus.from_dict(self._request("GET", f"/cpf/bulk/{job_id}", timeout=timeout or self.timeout))
 
-    def bulk_wait(self, job_id: str, *, interval: float = 2.0, max_wait: float = 600.0) -> BulkStatus:
+    def bulk_wait(self, job_id: str, *, interval: float = 5.0, max_wait: float = 600.0) -> BulkStatus:
         """Polls bulk_status until the job is ``done`` or ``failed``."""
         deadline = time.monotonic() + max_wait
         while True:
@@ -329,7 +329,7 @@ class AsyncCPFHub(_Base):
             await self._request("GET", f"/cpf/bulk/{job_id}", timeout=timeout or self.timeout)
         )
 
-    async def bulk_wait(self, job_id: str, *, interval: float = 2.0, max_wait: float = 600.0) -> BulkStatus:
+    async def bulk_wait(self, job_id: str, *, interval: float = 5.0, max_wait: float = 600.0) -> BulkStatus:
         deadline = time.monotonic() + max_wait
         while True:
             status = await self.bulk_status(job_id)

@@ -23,7 +23,7 @@ class OnboardingRequest(BaseModel):
 @app.post("/api/onboarding/verify")
 async def verify(req: OnboardingRequest):
     try:
-        # 1.5 credits, only on success; about 1 s typical.
+        # 1.5 credits, only on success.
         r = await cpfhub.lookup_realtime(req.cpf, req.birth_date)
     except UnprocessableEntityError:
         # Birth date does not match Receita Federal records (not billed).
